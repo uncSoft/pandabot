@@ -1,0 +1,31 @@
+# On every push to main: run the tests, then ask Render to redeploy the hosted PandaBot.
+# The hosted bot builds from another repo that fetches this one, so a push here doesn't deploy it by
+# itself. The deploy hook URL is the repository secret RENDER_DEPLOY_HOOK (Render → the service →
+# Settings → Deploy Hook). Without it (for example in a fork) the deploy step is skipped.
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+      - name: Trigger the Render deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "RENDER_DEPLOY_HOOK isn't set, so nothing is deployed."
+            exit 0
+          fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Render deploy started."
