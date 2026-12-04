@@ -98,6 +98,9 @@ NOT_AN_ARTIST_SPLIT = re.compile(
 # "Song (x remix) - Artist (mashup)": remixes and mashups often put the song first, so don't guess.
 REMIX_RE = re.compile(r"\b(?:remix|mashup|mash-up|cover|nightcore|sped up|slowed)\b", re.I)
 QUOTES = "\"'“”‘’"
+# Signs the upload names the song first: "Song (Live at …) - Artist", "Song - Artist ft. Guest".
+FEAT_RE = re.compile(r"\b(?:ft|feat|featuring)\b\.?", re.I)
+SESSION_RE = re.compile(r"[(\[]\s*(?:live|acoustic|session|unplugged)\b", re.I)
 
 
 def _clean(text: str | None) -> str:
@@ -266,7 +269,9 @@ def _split_video_title(title: str) -> tuple[str, str | None]:
         sep = ARTIST_TITLE_RE.match(tidy, cut)
         artist, song = tidy[:cut].strip(), tidy[sep.end():].strip(QUOTES + " ") if sep else ""
         if artist and song and not NOT_AN_ARTIST_SPLIT.match(song):
-            return song, artist
+            song_first = (FEAT_RE.search(_outside_brackets(song)) and not FEAT_RE.search(artist)) \
+                or (SESSION_RE.search(artist) and not SESSION_RE.search(song))
+            return (artist, song) if song_first else (song, artist)
     return tidy, None
 
 

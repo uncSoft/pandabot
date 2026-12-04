@@ -250,6 +250,12 @@ def test_youtube_titles_seen_in_real_servers():
     assert split('Chase Atlantic - "The Walls"') == ("The Walls", "Chase Atlantic")
     assert split("zenkusaa - Supernatural.mp3") == ("Supernatural", "zenkusaa")
     assert split("Rihanna - Stay I want you to stay") == ("Stay I want you to stay", "Rihanna")
+    # Some uploads name the song first; a guest credit or a live session gives it away
+    assert split("sining (Live at The Cozy Cove) - Dionela ft. Jay R") == (
+        "sining (Live at The Cozy Cove)", "Dionela ft. Jay R")
+    assert split("Tahanan (Live at The Cozy Cove) - El Manu, Jessy Kang") == (
+        "Tahanan (Live at The Cozy Cove)", "El Manu, Jessy Kang")
+    assert split("Calvin Harris - Summer (feat. Someone)") == ("Summer (feat. Someone)", "Calvin Harris")
     # Remixes and mashups name the song first, so they're left whole
     assert split("Into You X bye (altare remix) - Ariana Grande (mashup)")[1] is None
     assert split("The Truth That You Leave Remix - DJ Remix. TikTok / Douyin.")[1] is None
