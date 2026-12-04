@@ -237,3 +237,19 @@ def test_video_titles_split_only_when_it_looks_like_artist_dash_title():
     assert title("A - B - C") == ("A - B - C", None)
     assert title("Bad Guy (Lyrics)") == ("Bad Guy", None)
     assert title("Thriller (feat. Vincent Price)") == ("Thriller (feat. Vincent Price)", None)
+
+
+def test_youtube_titles_seen_in_real_servers():
+    """Titles other music bots passed on from YouTube, as logged before the artist split existed."""
+    def split(text):
+        t = parse_message(embed(description=f"Now playing **{text}**"))
+        return t.title, t.artist
+    assert split("Luther Vandross - A Kiss for Christmas (Fireplace Video - Christmas Songs)") == (
+        "A Kiss for Christmas", "Luther Vandross")
+    assert split("Katy Perry - The One That Got Away \\| Lirik Terjemahan") == ("The One That Got Away", "Katy Perry")
+    assert split('Chase Atlantic - "The Walls"') == ("The Walls", "Chase Atlantic")
+    assert split("zenkusaa - Supernatural.mp3") == ("Supernatural", "zenkusaa")
+    assert split("Rihanna - Stay I want you to stay") == ("Stay I want you to stay", "Rihanna")
+    # Remixes and mashups name the song first, so they're left whole
+    assert split("Into You X bye (altare remix) - Ariana Grande (mashup)")[1] is None
+    assert split("The Truth That You Leave Remix - DJ Remix. TikTok / Douyin.")[1] is None

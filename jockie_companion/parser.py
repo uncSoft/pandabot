@@ -83,13 +83,21 @@ INLINE_FIELD_RE = re.compile(r"^[\s>*_-]*([A-Za-z][A-Za-z ]*?)\s*:\s*(\S.*)$")
 INLINE_LABELS = ARTIST_LABELS | LENGTH_LABELS
 # "#2 Track Queued - 03:21" (Musico): the queued song's length is in the header.
 QUEUED_LENGTH_RE = re.compile(r"\bqueued\W+(\d{1,2}:\d{2}(?::\d{2})?)\b", re.I)
-# YouTube video titles: "(Official Music Video)", "[Official Audio]", "(Lyrics)", "(Visualizer)"…
+# YouTube video titles carry extras that aren't part of the song's name: a bracket mentioning the video
+# ("(Official Music Video)", "[Official Audio]", "(Lyrics)", "(Fireplace Video - Christmas Songs)"), a
+# channel tag after a pipe ("| Lirik Terjemahan"), or a file name (".mp3").
 VIDEO_JUNK_RE = re.compile(
-    r"\s*[(\[]\s*(?:official\s+)?(?:(?:music|lyric|lyrics|audio|hd|4k|hq)\s+)*"
-    r"(?:video|audio|lyrics?|visuali[sz]er|mv|hd|4k|hq)\b[^)\]]*[)\]]", re.I)
+    r"\s*[(\[][^)\]]*\b(?:video|audio|lyrics?|lirik|letra|visuali[sz]er|official|mv|hd|4k|hq)\b[^)\]]*[)\]]",
+    re.I)
+PIPE_TAG_RE = re.compile(r"\s+\\?[|｜]\s.*$")
+FILE_EXT_RE = re.compile(r"\.(?:mp3|m4a|wav|flac|ogg|opus|webm|mp4)$", re.I)
 ARTIST_TITLE_RE = re.compile(r"\s+[-–—]\s+")
+# "Song - Remastered 2011": the part after the dash is about the recording, not the song.
 NOT_AN_ARTIST_SPLIT = re.compile(
     r"^(?:remaster|remix|live|version|mix|edit|acoustic|demo|radio|extended|from)(?:ed|es|s)?\b", re.I)
+# "Song (x remix) - Artist (mashup)": remixes and mashups often put the song first, so don't guess.
+REMIX_RE = re.compile(r"\b(?:remix|mashup|mash-up|cover|nightcore|sped up|slowed)\b", re.I)
+QUOTES = "\"'“”‘’"
 
 
 def _clean(text: str | None) -> str:
@@ -251,11 +259,26 @@ def _split_video_title(title: str) -> tuple[str, str | None]:
     """A title with no separate artist, as YouTube names videos: "Weezer - Island In The Sun
     (Official Music Video)" -> ("Island In The Sun", "Weezer"). Left alone unless there is exactly
     one dash, and not when the part after it is "Remastered 2011", "Live", "Remix" and the like."""
-    tidy = VIDEO_JUNK_RE.sub("", title).strip() or title
-    parts = ARTIST_TITLE_RE.split(tidy)
-    if len(parts) == 2 and all(p.strip() for p in parts) and not NOT_AN_ARTIST_SPLIT.match(parts[1].strip()):
-        return parts[1].strip(), parts[0].strip()
+    tidy = FILE_EXT_RE.sub("", PIPE_TAG_RE.sub("", VIDEO_JUNK_RE.sub("", title))).strip() or title
+    parts = ARTIST_TITLE_RE.split(_outside_brackets(tidy))
+    if len(parts) == 2 and not REMIX_RE.search(tidy):
+        cut = len(parts[0])
+        sep = ARTIST_TITLE_RE.match(tidy, cut)
+        artist, song = tidy[:cut].strip(), tidy[sep.end():].strip(QUOTES + " ") if sep else ""
+        if artist and song and not NOT_AN_ARTIST_SPLIT.match(song):
+            return song, artist
     return tidy, None
+
+
+def _outside_brackets(text: str) -> str:
+    """The text with everything inside (…) and […] blanked out (same length), so a dash in a bracket
+    doesn't count as the artist/title separator."""
+    out, depth = [], 0
+    for ch in text:
+        depth += ch in "(["
+        out.append(ch if depth == 0 else "_")
+        depth -= ch in ")]" and depth > 0
+    return "".join(out)
 
 
 def _song_url(url: str | None) -> str | None:

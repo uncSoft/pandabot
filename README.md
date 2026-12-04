@@ -46,7 +46,7 @@ Every command, with a screenshot: **[pandabot-site.onrender.com/commands.html](h
 | Language | Python 3.12, [discord.py](https://github.com/Rapptz/discord.py) 2.x (gateway bot, slash commands, buttons, select menus) |
 | Storage | SQLite (play history, saves, listeners, settings), with in-place schema upgrades |
 | Hosting | Render background worker + persistent disk; auto-deploys on push. Website is a Render static site (`site/`) |
-| Tests | 88 pytest tests, including captured real Jockie and Musico messages and end-to-end handler tests with fake Discord objects |
+| Tests | 89 pytest tests, including captured real Jockie and Musico messages and end-to-end handler tests with fake Discord objects |
 | Screenshots | `tools/screenshots.py` runs every command through the real handlers on a made-up demo server and photographs the replies in Discord's style with headless Chrome (`pip install playwright`, then run it) |
 
 ```
