@@ -1,6 +1,6 @@
 # 🐼 PandaBot
 
-**A Discord companion for Jockie Music.** Never lose a song you heard in voice chat again.
+**A Discord companion for Jockie Music and Musico.** Never lose a song you heard in voice chat again.
 
 [**➕ Add to Discord**](https://discord.com/oauth2/authorize?client_id=1568403551665782835&scope=bot+applications.commands&permissions=117824)
 · [Website](https://pandabot-site.onrender.com)
@@ -10,7 +10,7 @@
 
 <img src="site/img/commands/now-playing.png" width="600" alt="PandaBot's now-playing card in a voice channel's chat">
 
-Music bots like Jockie play songs in voice channels, but once a song ends it's gone. PandaBot
+Music bots like Jockie and Musico play songs in voice channels, but once a song ends it's gone. PandaBot
 follows the music bot and adds the missing pieces:
 
 - **🎧 Now-playing cards** in the voice channel's own chat: title, artist, who requested it, and a YouTube link.
@@ -23,10 +23,10 @@ follows the music bot and adds the missing pieces:
 
 PandaBot never joins voice or plays music. It only reads what the music bot posts.
 
-**There's nothing to set up for Jockie.** Add PandaBot, play a song with Jockie (any Jockie instance),
-and the card appears in that voice channel's chat. PandaBot just needs to see the channels where people
-type `m!p` and where Jockie posts; `/setupcheck` lists any it can't. `/musicbot add` is only for
-other music bots.
+**There's nothing to set up for Jockie or Musico.** Add PandaBot, play a song with Jockie (any Jockie
+instance) or Musico, and the card appears in that voice channel's chat. PandaBot just needs to see the
+channels where people request songs and where the music bot posts; `/setupcheck` lists any it can't.
+`/musicbot add` is only for other music bots.
 
 ## Screenshots
 
@@ -46,7 +46,7 @@ Every command, with a screenshot: **[pandabot-site.onrender.com/commands.html](h
 | Language | Python 3.12, [discord.py](https://github.com/Rapptz/discord.py) 2.x (gateway bot, slash commands, buttons, select menus) |
 | Storage | SQLite (play history, saves, listeners, settings), with in-place schema upgrades |
 | Hosting | Render background worker + persistent disk; auto-deploys on push. Website is a Render static site (`site/`) |
-| Tests | 71 pytest tests, including captured real Jockie messages and end-to-end handler tests with fake Discord objects |
+| Tests | 87 pytest tests, including captured real Jockie and Musico messages and end-to-end handler tests with fake Discord objects |
 | Screenshots | `tools/screenshots.py` runs every command through the real handlers on a made-up demo server and photographs the replies in Discord's style with headless Chrome (`pip install playwright`, then run it) |
 
 ```
@@ -185,7 +185,8 @@ won't get the card.
 
 ## Other music bots
 
-Jockie is followed in every server. A server can follow more music bots too (Manage Server):
+Jockie (every instance) and Musico are followed in every server. A server can follow more music bots too
+(Manage Server):
 
 | Command | What it does |
 |---|---|
@@ -196,7 +197,8 @@ Jockie is followed in every server. A server can follow more music bots too (Man
 
 Any bot that posts a "Now playing" / "Started playing" message usually works straight away. If
 `/musicbot check` shows something misread, send the attached file so the reader can be tuned
-for that bot (and get a test, like Jockie's formats in `tests/test_parser.py`).
+for that bot (and get a test, like Jockie's and Musico's formats in `tests/test_parser.py`). Musico's
+song links all point at its own website, so PandaBot links its songs to a YouTube search instead.
 
 ## Adding PandaBot to more servers
 

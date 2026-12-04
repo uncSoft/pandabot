@@ -720,7 +720,7 @@ def test_welcome_post_on_join_explains_there_is_nothing_to_set_up(bot):
     general.send.assert_not_awaited()
     embed = music.send.call_args.kwargs["embed"]
     assert "nothing to set up" in embed.description and "p!help" in embed.description
-    assert "Jockie doesn't need it" in embed.description
+    assert "Jockie and Musico don't need it" in embed.description
     assert "/setupcheck" in embed.description  # #rules is hidden from it, so it says so
 
     locked = SimpleNamespace(id=4, name="locked", me=None, system_channel=None, voice_channels=[],
@@ -840,3 +840,49 @@ def test_empty_results_point_to_setupcheck_until_a_song_is_logged(bot):
 def time_now():
     import time
     return time.time()
+
+
+MUSICO = FakeUser(810540985032900648, "Musico", "Musico", bot=True)
+
+
+def musico_post(guild, channel, *texts, by=None):
+    """Musico posts in the newer component layout: a container of text displays (as captured)."""
+    m = msg(guild, channel, MUSICO)
+    m.components = [SimpleNamespace(children=[SimpleNamespace(content=t) for t in texts])]
+    if by:  # its reply to someone's /play
+        m.interaction_metadata = SimpleNamespace(user=by)
+    return m
+
+
+def test_musico_is_followed_everywhere_and_its_songs_are_logged(bot):
+    text = SimpleNamespace(id=20, name="music")
+    vc = FakeVoice(77, "Chill VC", members=[MUSICO.id, PANDA.id])
+    guild = make_guild(vc, text_channels=[text])
+    assert bot.is_music_bot(MUSICO, 1) and bot.is_music_bot(MUSICO, 2)  # no /musicbot add needed
+
+    queued = musico_post(guild, text, "**#2 Track Queued - 03:21**",
+                         "**[Weezer - Island In The Sun](https://musicobot.xyz)** has been added", by=PANDA)
+    np = musico_post(guild, text, "### <:Soundbar_white:1395127270506631199> NowPlaying",
+                     "[Weezer - Island In The Sun (Official Music Video)](https://musicobot.xyz)\n"
+                     "> Duration: `03:21`  \n> Requested by pandafan42")
+
+    async def run():
+        await bot.on_message(queued)
+        await bot.on_message(np)
+    asyncio.run(run())
+
+    play = bot.store.play_by_message(np.id)
+    assert (play.title, play.artist, play.voice_channel_id) == ("Island In The Sun", "Weezer", 77)
+    assert play.requester_id == PANDA.id  # from the /play reply, though Musico's post only prints a name
+    assert play.url is None and play.length_seconds == 201
+    np.add_reaction.assert_awaited_once_with("❤️")
+    [card] = vc.sent
+    assert card.embed.title == "Island In The Sun"
+
+
+def test_musicbot_add_says_musico_needs_no_setup(bot):
+    add = bot.tree.get_command("musicbot").get_command("add")
+    interaction = SimpleNamespace(guild_id=1, response=SimpleNamespace(send_message=AsyncMock()))
+    asyncio.run(add.callback(interaction, MUSICO, None))
+    assert "already followed automatically" in interaction.response.send_message.call_args.args[0]
+    assert bot.store.music_bots(1) == []

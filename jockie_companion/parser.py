@@ -1,4 +1,4 @@
-"""Parse music-bot messages (Jockie Music and similar) into tracks.
+"""Parse music-bot messages (Jockie Music, Musico and similar) into tracks.
 
 Works on plain snapshots rather than discord.py objects so it can be unit
 tested without a Discord connection.
@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 
 
 class Kind(str, Enum):
@@ -54,7 +54,7 @@ class Track:
     length_seconds: int | None = None
 
 
-NOW_PLAYING_RE = re.compile(r"\b(started playing|now playing|playing now|currently playing)\b", re.I)
+NOW_PLAYING_RE = re.compile(r"\b(started playing|now ?playing|playing now|currently playing)\b", re.I)
 ADDED_TRACK_RE = re.compile(r"\b(added (track|song)|track added|song added)\b", re.I)
 QUEUED_RE = re.compile(r"\b(added|queued|enqueued)\b", re.I)
 MULTI_TRACK_RE = re.compile(r"\b\d+\s+(tracks|songs)\b|\badded playlist\b", re.I)
@@ -69,7 +69,7 @@ REQUESTER_RE = re.compile(
 BY_RE = re.compile(r"\bby\s+\*{0,2}(?P<artist>[^*\n\[\]()]+?)\*{0,2}\s*(?:$|\n|[(\[`])", re.I | re.M)
 DURATION_RE = re.compile(r"[`(\[]+\s*\d{1,2}:\d{2}(?::\d{2})?\s*[`)\]]+")
 HEADER_RE = re.compile(
-    r"^\W*(started playing|now playing|playing now|currently playing|added (to (the )?queue|track|song)"
+    r"^\W*(started playing|now ?playing|playing now|currently playing|added (to (the )?queue|track|song)"
     r"|track added|song added|queued)\W*$",
     re.I,
 )
@@ -78,6 +78,18 @@ ARTIST_LABELS = {"artist", "author", "uploader", "channel"}
 REQUESTER_LABELS = {"requested by", "requester", "added by"}
 LENGTH_LABELS = {"track length", "duration", "length", "song length"}
 LABELS = TITLE_LABELS | ARTIST_LABELS | REQUESTER_LABELS | LENGTH_LABELS
+# "> Duration: `03:21`" on one line (Musico). Only artist and length are read this way.
+INLINE_FIELD_RE = re.compile(r"^[\s>*_-]*([A-Za-z][A-Za-z ]*?)\s*:\s*(\S.*)$")
+INLINE_LABELS = ARTIST_LABELS | LENGTH_LABELS
+# "#2 Track Queued - 03:21" (Musico): the queued song's length is in the header.
+QUEUED_LENGTH_RE = re.compile(r"\bqueued\W+(\d{1,2}:\d{2}(?::\d{2})?)\b", re.I)
+# YouTube video titles: "(Official Music Video)", "[Official Audio]", "(Lyrics)", "(Visualizer)"…
+VIDEO_JUNK_RE = re.compile(
+    r"\s*[(\[]\s*(?:official\s+)?(?:(?:music|lyric|lyrics|audio|hd|4k|hq)\s+)*"
+    r"(?:video|audio|lyrics?|visuali[sz]er|mv|hd|4k|hq)\b[^)\]]*[)\]]", re.I)
+ARTIST_TITLE_RE = re.compile(r"\s+[-–—]\s+")
+NOT_AN_ARTIST_SPLIT = re.compile(
+    r"^(?:remaster|remix|live|version|mix|edit|acoustic|demo|radio|extended|from)(?:ed|es|s)?\b", re.I)
 
 
 def _clean(text: str | None) -> str:
@@ -120,7 +132,11 @@ def _pseudo_fields(text: str | None) -> list[tuple[str, str]]:
     """Turn "**Track**\\nGRAILED by 1nonly" style lines into (label, value) pairs,
     for bots that use plain text / newer message components instead of embed fields."""
     lines = [l for l in (text or "").splitlines() if _clean(l)]
-    return [(a, b) for a, b in zip(lines, lines[1:]) if _label(a) in LABELS and _label(b) not in LABELS]
+    pairs = [(a, b) for a, b in zip(lines, lines[1:]) if _label(a) in LABELS and _label(b) not in LABELS]
+    for line in lines:
+        if (m := INLINE_FIELD_RE.match(line)) and _label(m.group(1)) in INLINE_LABELS:
+            pairs.append((m.group(1), m.group(2)))
+    return pairs
 
 
 def _extract_requester(text: str, fields: list[tuple[str, str]]) -> tuple[int | None, str | None]:
@@ -190,7 +206,7 @@ def _parse_block(text: str, embed: EmbedSnapshot | None) -> Track | None:
             title, url, rest = _title_from(haystack)
         if not title:
             # Plain text: "Started playing Song Name by Artist"
-            m = re.search(r"(?:started playing|now playing|playing now|currently playing|added|queued)\s*:?\s*(.+)",
+            m = re.search(r"(?:started playing|now ?playing|playing now|currently playing|added|queued)\s*:?\s*(.+)",
                           haystack, re.I)
             if m:
                 pieces = re.split(r"(\s+by\s+|\s+to (?:the )?queue)", m.group(1), maxsplit=1, flags=re.I)
@@ -214,16 +230,40 @@ def _parse_block(text: str, embed: EmbedSnapshot | None) -> Track | None:
         artist = _clean(m.group("artist")) or None
     if artist and normalize(artist) == normalize(title):
         artist = None
+    if artist is None:
+        title, artist = _split_video_title(title)
 
+    length = parse_duration(field_value(LENGTH_LABELS))
+    if length is None and kind == Kind.QUEUED and (m := QUEUED_LENGTH_RE.search(_clean(text))):
+        length = parse_duration(m.group(1))
     return Track(
         kind=kind,
         title=title,
         artist=artist,
-        url=url or (embed.url if embed else None),
+        url=_song_url(url or (embed.url if embed else None)),
         requester_id=requester_id,
         requester_name=requester_name,
-        length_seconds=parse_duration(field_value(LENGTH_LABELS)),
+        length_seconds=length,
     )
+
+
+def _split_video_title(title: str) -> tuple[str, str | None]:
+    """A title with no separate artist, as YouTube names videos: "Weezer - Island In The Sun
+    (Official Music Video)" -> ("Island In The Sun", "Weezer"). Left alone unless there is exactly
+    one dash, and not when the part after it is "Remastered 2011", "Live", "Remix" and the like."""
+    tidy = VIDEO_JUNK_RE.sub("", title).strip() or title
+    parts = ARTIST_TITLE_RE.split(tidy)
+    if len(parts) == 2 and all(p.strip() for p in parts) and not NOT_AN_ARTIST_SPLIT.match(parts[1].strip()):
+        return parts[1].strip(), parts[0].strip()
+    return tidy, None
+
+
+def _song_url(url: str | None) -> str | None:
+    """A link to a bare website (Musico links every song to https://musicobot.xyz) isn't the song's."""
+    if not url:
+        return None
+    u = urlparse(url)
+    return url if (u.path.strip("/") or u.query) else None
 
 
 def parse_message(msg: MessageSnapshot) -> Track | None:

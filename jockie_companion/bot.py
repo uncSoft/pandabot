@@ -1,4 +1,4 @@
-"""Companion bot that watches a music bot (Jockie Music by default) and adds
+"""Companion bot that watches a music bot (Jockie Music and Musico by default) and adds
 song saving, now-playing announcements in voice chat, play history and stats."""
 from __future__ import annotations
 
@@ -38,6 +38,11 @@ Notify = Callable[[str], Awaitable[object]]  # tells someone something (privatel
 COMMAND_REQUESTER_WINDOW = 30  # seconds between "m!play x" and the music bot's reply
 ANNOUNCE_MODES = ("follow", "channel", "off")
 VoiceLike = (discord.VoiceChannel, discord.StageChannel)
+
+
+# Followed in every server without /musicbot add, besides Jockie (matched by name, since it has many
+# instances). Their message formats are covered in tests/test_parser.py.
+KNOWN_MUSIC_BOTS = {810540985032900648: "Musico"}
 
 
 def _ids(value: str | None) -> set[int]:
@@ -221,7 +226,7 @@ def invite_embed() -> discord.Embed:
     return discord.Embed(
         title="🐼 Add PandaBot to your server", colour=discord.Colour.blurple(),
         description="Now-playing cards in voice chat, one-tap ❤️ saving with DM cards, and music stats "
-                    "for Jockie Music (and other music bots via `/musicbot`). Needs Manage Server to add.")
+                    "for Jockie Music and Musico (and other music bots via `/musicbot`). Needs Manage Server to add.")
 
 
 def support_embed(url: str) -> discord.Embed:
@@ -263,17 +268,17 @@ def welcome_embed(p: str, problems: list[str], support_server: str = "") -> disc
     """Posted once when PandaBot joins a server, so whoever added it knows there's nothing to set up."""
     e = discord.Embed(title="🐼 Thanks for adding PandaBot!", colour=discord.Colour.blurple())
     lines = [
-        "**There's nothing to set up.** Play music with Jockie Music as usual (any Jockie instance works) "
+        "**There's nothing to set up.** Play music with Jockie Music (any instance) or Musico as usual "
         "and I'll pick it up:",
         "• A **Now playing** card in the voice channel's chat, with a **Save to DMs** button",
-        f"• Tap {HEART} under Jockie's song posts, or type `!like`, to save what's playing. "
+        f"• Tap {HEART} under the music bot's song posts, or type `!like`, to save what's playing. "
         "Saved songs are DM'd to you",
         f"• `{p}help` lists everything: `{p}stats`, `{p}top`, `{p}saved`, `{p}history`…",
         "",
         "**For admins (all optional)**",
         f"• `{p}backfill 10000` imports songs already played here",
         "• `/announce` picks where the cards go",
-        "• `/musicbot add` is only for *other* music bots. Jockie doesn't need it",
+        "• `/musicbot add` is only for *other* music bots. Jockie and Musico don't need it",
     ]
     if problems:
         lines += ["", "⚠️ **I can't see or post in some channels**, so songs requested there are missed. "
@@ -552,15 +557,17 @@ class CompanionBot(discord.Client):
                 tuple(p.lower() for _, _, p in rows if p))
         return self._music_bot_cache[guild_id]
 
-    def is_music_bot(self, user: discord.abc.User, guild_id: int | None = None) -> bool:
-        """Jockie (by name, or MUSIC_BOT_IDS) everywhere, plus any bots this server added."""
-        if not user.bot or user.id == self.user.id:
-            return False
-        if user.id in self.server_music_bots(guild_id)[0]:
-            return True
+    def is_default_music_bot(self, user: discord.abc.User) -> bool:
+        """Followed in every server: Jockie (by name) and KNOWN_MUSIC_BOTS, or exactly MUSIC_BOT_IDS if set."""
         if self.config.music_bot_ids:
             return user.id in self.config.music_bot_ids
-        return user.name.lower().startswith(self.config.music_bot_name_prefix)
+        return user.id in KNOWN_MUSIC_BOTS or user.name.lower().startswith(self.config.music_bot_name_prefix)
+
+    def is_music_bot(self, user: discord.abc.User, guild_id: int | None = None) -> bool:
+        """The default music bots everywhere, plus any bots this server added."""
+        if not user.bot or user.id == self.user.id:
+            return False
+        return user.id in self.server_music_bots(guild_id)[0] or self.is_default_music_bot(user)
 
     def watching(self, channel_id: int) -> bool:
         return not self.config.channel_ids or channel_id in self.config.channel_ids
@@ -718,11 +725,13 @@ class CompanionBot(discord.Client):
             return
 
         length = track.length_seconds
-        if (requester_id is None and requester_name is None) or length is None:
-            if pending := self.store.pop_pending(message.guild.id, track.title):
-                if requester_id is None and requester_name is None:
-                    requester_id, requester_name = pending.requester_id, pending.requester_name
-                length = length or pending.length_seconds
+        if pending := self.store.pop_pending(message.guild.id, track.title):
+            # The queued post knew who asked (Jockie names them; a /play reply carries their account),
+            # while the now-playing post may only print a name (Musico) or nobody (Jockie).
+            if requester_id is None and (pending.requester_id is not None or requester_name is None):
+                requester_id = pending.requester_id
+                requester_name = pending.requester_name or requester_name
+            length = length or pending.length_seconds
         voice_channel = self.voice_channel_of(message.guild, message.author.id) if live else None
         play_id, created = self.store.record_play(
             message.guild.id, message.channel.id, message.id, track, requester_id, requester_name,
@@ -1194,7 +1203,7 @@ def register_commands(bot: CompanionBot) -> None:
     def forget_cache(guild_id: int) -> None:
         bot._music_bot_cache.pop(guild_id, None)
 
-    @musicbot.command(name="add", description="Follow another music bot in this server (Jockie is always on)")
+    @musicbot.command(name="add", description="Follow another music bot in this server (Jockie and Musico are always on)")
     @app_commands.describe(music_bot="The music bot to follow",
                            prefix="Its text-command prefix, e.g. ! or ;; (leave empty if it only uses /play)")
     async def musicbot_add(interaction: discord.Interaction, music_bot: discord.Member,
@@ -1202,7 +1211,7 @@ def register_commands(bot: CompanionBot) -> None:
         if not music_bot.bot or music_bot.id == bot.user.id:
             await interaction.response.send_message("Pick a music **bot** (not a person, and not me).", ephemeral=True)
             return
-        if bot.is_music_bot(music_bot):  # Jockie (every instance) is followed in every server already
+        if bot.is_default_music_bot(music_bot):  # Jockie (every instance) and Musico are followed everywhere
             await interaction.response.send_message(
                 f"**{music_bot.display_name}** is already followed automatically, in every server, so there's "
                 f"nothing to add. Play a song with it and I'll post a card in the voice channel's chat.\n"
@@ -1225,8 +1234,8 @@ def register_commands(bot: CompanionBot) -> None:
     async def musicbot_remove(interaction: discord.Interaction, music_bot: discord.Member) -> None:
         removed = bot.store.remove_music_bot(interaction.guild_id, music_bot.id)
         forget_cache(interaction.guild_id)
-        note = (" Jockie is followed by default, so it stays on."
-                if not removed and music_bot.name.lower().startswith(bot.config.music_bot_name_prefix) else "")
+        note = (" It's followed by default in every server, so it stays on."
+                if bot.is_default_music_bot(music_bot) else "")
         await interaction.response.send_message(
             (f"Stopped following **{music_bot.display_name}**." if removed
              else f"I wasn't following **{music_bot.display_name}** as an added bot.") + note, ephemeral=True)
@@ -1234,7 +1243,8 @@ def register_commands(bot: CompanionBot) -> None:
     @musicbot.command(name="list", description="Music bots PandaBot follows in this server")
     async def musicbot_list(interaction: discord.Interaction) -> None:
         default = (", ".join(f"<@{i}>" for i in bot.config.music_bot_ids) if bot.config.music_bot_ids
-                   else f"any bot named \"{bot.config.music_bot_name_prefix.title()}…\"")
+                   else f"any bot named \"{bot.config.music_bot_name_prefix.title()}…\", "
+                        + ", ".join(KNOWN_MUSIC_BOTS.values()))
         lines = [f"**Always:** {default} · prefix " + ", ".join(f"`{p}`" for p in bot.config.command_prefixes)]
         for bot_id, name, prefix in bot.store.music_bots(interaction.guild_id):
             lines.append(f"<@{bot_id}> · " + (f"prefix `{prefix}`" if prefix else "slash commands only"))

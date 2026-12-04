@@ -178,3 +178,62 @@ def test_youtube_link():
 
 def test_normalize():
     assert normalize("Blinding Lights!") == normalize("blinding   lights")
+
+
+# --- Musico (bot 810540985032900648), captured verbatim in a server via /musicbot check on 2026-12-04.
+# It posts in the newer component layout, which PandaBot reads as one description.
+MUSICO_QUEUED = (
+    "**#2 Track Queued - 03:21**\n"
+    "**[Weezer - Island In The Sun](https://musicobot.xyz)** has been added"
+)
+MUSICO_NOW_PLAYING = (
+    "### <:Soundbar_white:1395127270506631199> NowPlaying\n"
+    "[Weezer - Island In The Sun (Official Music Video)](https://musicobot.xyz)\n"
+    "> Duration: `03:21`  \n> Requested by pandafan42"
+)
+
+
+def test_musico_now_playing():
+    t = parse_message(embed(description=MUSICO_NOW_PLAYING))
+    assert (t.kind, t.title, t.artist) == (Kind.NOW_PLAYING, "Island In The Sun", "Weezer")
+    assert (t.length_seconds, t.requester_name, t.requester_id) == (201, "pandafan42", None)
+    assert t.url is None  # every Musico link is its own homepage, not the song
+    assert youtube_link(t.title, t.artist, t.url).endswith("search_query=Island+In+The+Sun+Weezer")
+
+
+def test_musico_queued_matches_its_now_playing():
+    q = parse_message(embed(description=MUSICO_QUEUED))
+    np = parse_message(embed(description=MUSICO_NOW_PLAYING))
+    assert (q.kind, q.title, q.artist, q.length_seconds, q.url) == (
+        Kind.QUEUED, "Island In The Sun", "Weezer", 201, None)
+    assert normalize(q.title) == normalize(np.title)  # so the queued request carries over
+
+
+def test_musico_title_without_artist():
+    t = parse_message(embed(description=(
+        "### <:Soundbar_white:1395127270506631199> NowPlaying\n[Attempt](https://musicobot.xyz)\n"
+        "> Duration: `04:42`  \n> Requested by pandafan42")))
+    assert (t.kind, t.title, t.artist, t.length_seconds) == (Kind.NOW_PLAYING, "Attempt", None, 282)
+
+
+def test_musico_skip_ad_and_empty_messages_ignored():
+    assert parse_message(MessageSnapshot()) is None
+    assert parse_message(embed(author_name="Skipped",
+                               description="Skipped to the next track: [“Weezer - Island In The”](https://musicobot.xyz)")) is None
+    assert parse_message(embed(author_name="No Limits. No Restrictions.", description=(
+        "Get the best experience with our [Premium bot](https://musicobot.xyz/premium) — **no limits, no "
+        "restrictions,** now or ever.\n**[Upgrade today](https://musicobot.xyz/premium) and even get your own "
+        "Customized Bot** :fire:"))) is None
+
+
+def test_video_titles_split_only_when_it_looks_like_artist_dash_title():
+    def title(text):
+        t = parse_message(embed(description=f"Now playing [{text}](https://x.test/1)"))
+        return t.title, t.artist
+    assert title("Daft Punk - One More Time (Official Audio)") == ("One More Time", "Daft Punk")
+    t = parse_message(embed(description="Now playing **Daft Punk - Around The World [Official Video]**"))
+    assert (t.title, t.artist) == ("Around The World", "Daft Punk")
+    assert title("Song Name - Remastered 2011") == ("Song Name - Remastered 2011", None)
+    assert title("A - B - C") == ("A - B - C", None)
+    assert title("Bad Guy (Lyrics)") == ("Bad Guy", None)
+    assert title("Thriller (feat. Vincent Price)") == ("Thriller (feat. Vincent Price)", None)
