@@ -43,6 +43,11 @@ VoiceLike = (discord.VoiceChannel, discord.StageChannel)
 # Followed in every server without /musicbot add, besides Jockie (matched by name, since it has many
 # instances). Their message formats are covered in tests/test_parser.py.
 KNOWN_MUSIC_BOTS = {810540985032900648: "Musico"}
+# Bots that delete their now-playing post when the song ends. In old messages only their "queued" post
+# is left, so a backfill counts that as the play (at the time it was queued).
+DELETES_NOW_PLAYING = {810540985032900648}
+# A queued song that was also logged live (from its now-playing post) within this long isn't counted again.
+QUEUED_PLAY_WINDOW = 6 * 3600
 
 
 def _ids(value: str | None) -> set[int]:
@@ -712,6 +717,10 @@ class CompanionBot(discord.Client):
         now = time.time() if live else message.created_at.timestamp()
         requester_id, requester_name = self._requester(message, track, tracker or self.requests, now)
 
+        if track.kind == Kind.QUEUED and not live and message.author.id in DELETES_NOW_PLAYING:
+            if self.store.played_near(message.guild.id, track.title, now - 60, now + QUEUED_PLAY_WINDOW):
+                return  # caught live when it played
+            track.kind = Kind.NOW_PLAYING  # recorded below like a now-playing post
         if track.kind == Kind.QUEUED:
             self.store.add_pending(message.guild.id, track.title, requester_id, requester_name,
                                    track.length_seconds)

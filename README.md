@@ -46,7 +46,7 @@ Every command, with a screenshot: **[pandabot-site.onrender.com/commands.html](h
 | Language | Python 3.12, [discord.py](https://github.com/Rapptz/discord.py) 2.x (gateway bot, slash commands, buttons, select menus) |
 | Storage | SQLite (play history, saves, listeners, settings), with in-place schema upgrades |
 | Hosting | Render background worker + persistent disk; auto-deploys on push. Website is a Render static site (`site/`) |
-| Tests | 87 pytest tests, including captured real Jockie and Musico messages and end-to-end handler tests with fake Discord objects |
+| Tests | 88 pytest tests, including captured real Jockie and Musico messages and end-to-end handler tests with fake Discord objects |
 | Screenshots | `tools/screenshots.py` runs every command through the real handlers on a made-up demo server and photographs the replies in Discord's style with headless Chrome (`pip install playwright`, then run it) |
 
 ```
@@ -199,6 +199,8 @@ Any bot that posts a "Now playing" / "Started playing" message usually works str
 `/musicbot check` shows something misread, send the attached file so the reader can be tuned
 for that bot (and get a test, like Jockie's and Musico's formats in `tests/test_parser.py`). Musico's
 song links all point at its own website, so PandaBot links its songs to a YouTube search instead.
+Musico also deletes its now-playing post when a song ends, so `p!backfill` counts its "Track
+Queued" posts instead (skipped songs count too, and songs already logged live aren't counted twice).
 
 ## Adding PandaBot to more servers
 

@@ -236,6 +236,12 @@ class Store:
         ).fetchone()
         return row["id"], False
 
+    def played_near(self, guild_id: int, title: str, start: float, end: float) -> bool:
+        """Whether this song is already logged in this server between two times."""
+        key = normalize(title)
+        return any(normalize(r["title"]) == key for r in self.conn.execute(
+            "SELECT title FROM plays WHERE guild_id = ? AND played_at BETWEEN ? AND ?", (guild_id, start, end)))
+
     def add_listeners(self, play_id: int, user_ids: list[int]) -> None:
         self.conn.executemany("INSERT OR IGNORE INTO listeners (play_id, user_id) VALUES (?, ?)",
                               [(play_id, u) for u in user_ids])

@@ -886,3 +886,53 @@ def test_musicbot_add_says_musico_needs_no_setup(bot):
     asyncio.run(add.callback(interaction, MUSICO, None))
     assert "already followed automatically" in interaction.response.send_message.call_args.args[0]
     assert bot.store.music_bots(1) == []
+
+
+def test_backfill_counts_musico_queued_posts_since_it_deletes_now_playing(bot):
+    from datetime import datetime, timezone
+
+    perms = SimpleNamespace(view_channel=True, read_message_history=True)
+    base = 1_700_000_000
+
+    def queued(title, minutes_ago, by=None):
+        m = musico_post(None, None, "**#2 Track Queued - 03:21**",
+                        f"**[{title}](https://musicobot.xyz)** has been added", by=by)
+        m.created_at = datetime.fromtimestamp(base - minutes_ago * 60, tz=timezone.utc)
+        return m
+
+    history = [  # newest first; Musico's NowPlaying posts are already gone
+        queued("Caught Live", 10),
+        queued("Weezer - Island In The Sun", 30, by=PANDA),
+    ]
+
+    class Channel:
+        id, name = 30, "music"
+        def permissions_for(self, member):
+            return perms
+        def history(self, limit):
+            async def gen():
+                for m in history[:limit]:
+                    yield m
+            return gen()
+
+    channel = Channel()
+    guild = SimpleNamespace(id=1, name="g", me=SimpleNamespace(id=999), text_channels=[channel],
+                            voice_channels=[], stage_channels=[], get_channel=lambda cid: None)
+    for m in history:
+        m.guild, m.channel = guild, channel
+    # "Caught Live" was logged from its now-playing post a few minutes after it was queued
+    live = parse_np("Caught Live")
+    bot.store.record_play(1, 30, 1, live, at=base - 10 * 60 + 240)
+
+    assert asyncio.run(bot.backfill(guild)) == (1, 1)
+    plays = bot.store.history(1)
+    assert [(p.title, p.artist) for p in plays] == [("Caught Live", None), ("Island In The Sun", "Weezer")]
+    weezer = plays[1]
+    assert (weezer.requester_id, weezer.played_at, weezer.length_seconds) == (PANDA.id, base - 30 * 60, 201)
+    assert bot.store.pop_pending(1, "Island In The Sun") is None  # old posts don't wait for a now-playing post
+    assert asyncio.run(bot.backfill(guild)) == (1, 0)  # running it again adds nothing
+
+
+def parse_np(title):
+    from jockie_companion.parser import Kind, Track
+    return Track(kind=Kind.NOW_PLAYING, title=title)
