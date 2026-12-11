@@ -936,3 +936,34 @@ def test_backfill_counts_musico_queued_posts_since_it_deletes_now_playing(bot):
 def parse_np(title):
     from jockie_companion.parser import Kind, Track
     return Track(kind=Kind.NOW_PLAYING, title=title)
+
+
+def _slash(guild_id, kind=discord.InteractionType.application_command):
+    return SimpleNamespace(guild_id=guild_id, type=kind,
+                           response=SimpleNamespace(send_message=AsyncMock()))
+
+
+def test_account_installs_in_servers_without_pandabot_get_an_add_button(bot, monkeypatch):
+    # someone added PandaBot to their account and ran /history in a server PandaBot isn't in
+    away = _slash(4242)
+    assert asyncio.run(bot.tree.interaction_check(away)) is False
+    kw = away.response.send_message.call_args.kwargs
+    assert kw["ephemeral"] and "not in this server" in away.response.send_message.call_args.args[0]
+    [button] = kw["view"].children
+    assert button.url.endswith("&permissions=117824&guild_id=4242")
+
+    # DMs, autocomplete, and servers PandaBot is in go through untouched
+    monkeypatch.setattr(bot, "get_guild", lambda gid: SimpleNamespace(id=gid) if gid == 1 else None)
+    for ok in (_slash(None), _slash(1), _slash(4242, discord.InteractionType.autocomplete)):
+        assert asyncio.run(bot.tree.interaction_check(ok)) is True
+        ok.response.send_message.assert_not_awaited()
+
+
+def test_admin_commands_are_only_offered_to_server_installs(bot):
+    def installs(name):
+        return bot.tree.get_command(name).to_dict(bot.tree).get("integration_types")
+
+    for admin in ("setupcheck", "musicbot", "announce", "backfill"):
+        assert installs(admin) == [0], admin  # 0 = installed to a server
+    for everyone in ("history", "likes", "invite", "dms"):
+        assert installs(everyone) is None, everyone  # follows the app's install settings

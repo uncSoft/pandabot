@@ -207,9 +207,11 @@ def throwback_embed(play: Play) -> discord.Embed:
     return e
 
 
-def invite_url(app_id: int) -> str:
+def invite_url(app_id: int, guild_id: int | None = None) -> str:
+    """The add-to-server link; with guild_id, Discord picks that server in the dropdown."""
     return (f"https://discord.com/oauth2/authorize?client_id={app_id}"
-            f"&scope=bot+applications.commands&permissions={INVITE_PERMISSIONS}")
+            f"&scope=bot+applications.commands&permissions={INVITE_PERMISSIONS}"
+            + (f"&guild_id={guild_id}" if guild_id else ""))
 
 
 def link_view(*links: tuple[str, str, str | None]) -> discord.ui.View | None:
@@ -460,6 +462,27 @@ class RequestTracker:
         return None
 
 
+NOT_IN_SERVER = ("I'm not in this server, so I haven't logged any music here. Someone with Manage Server can "
+                 "add me with the button below. Your saves from other servers are still there.")
+
+
+class CompanionTree(app_commands.CommandTree):
+    """Someone who added PandaBot to their own account can run its commands in any server, including
+    ones PandaBot was never added to. There's no history there, so point them at adding it instead."""
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if (interaction.guild_id is None or interaction.type is not discord.InteractionType.application_command
+                or self.client.get_guild(interaction.guild_id) is not None):
+            return True
+        await interaction.response.send_message(
+            NOT_IN_SERVER, ephemeral=True,
+            view=link_view(("Add PandaBot to this server", "➕", invite_url(self.client.user.id, interaction.guild_id))))
+        return False
+
+
+SERVER_INSTALL_ONLY = app_commands.AppInstallationType(guild=True, user=False)  # admin commands
+
+
 class CompanionBot(discord.Client):
     def __init__(self, config: Config, store: Store) -> None:
         intents = discord.Intents.default()  # includes voice_states, used to find the music bot's voice channel
@@ -467,7 +490,7 @@ class CompanionBot(discord.Client):
         super().__init__(intents=intents, allowed_mentions=discord.AllowedMentions.none())
         self.config = config
         self.store = store
-        self.tree = app_commands.CommandTree(self)
+        self.tree = CompanionTree(self)
         self._tasks: set[asyncio.Task] = set()
         self.requests = RequestTracker()
         self._backfilling: set[int] = set()
@@ -1195,6 +1218,7 @@ def register_commands(bot: CompanionBot) -> None:
     @tree.command(name="setupcheck", description="List channels I can't see or post in")
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.guild_only()
+    @app_commands.allowed_installs(guilds=True, users=False)
     async def setupcheck(interaction: discord.Interaction) -> None:
         problems = setup_problems(interaction.guild, interaction.guild.me)
         jockies = [ch for ch in (*interaction.guild.voice_channels, *interaction.guild.stage_channels)
@@ -1207,7 +1231,8 @@ def register_commands(bot: CompanionBot) -> None:
         await interaction.response.send_message("\n".join(lines)[:2000], ephemeral=True)
 
     musicbot = app_commands.Group(name="musicbot", description="Which music bots PandaBot follows in this server",
-                                  default_permissions=discord.Permissions(manage_guild=True), guild_only=True)
+                                  default_permissions=discord.Permissions(manage_guild=True), guild_only=True,
+                                  allowed_installs=SERVER_INSTALL_ONLY)
 
     def forget_cache(guild_id: int) -> None:
         bot._music_bot_cache.pop(guild_id, None)
@@ -1292,6 +1317,7 @@ def register_commands(bot: CompanionBot) -> None:
     @app_commands.choices(mode=[app_commands.Choice(name=m, value=m) for m in ANNOUNCE_MODES])
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.guild_only()
+    @app_commands.allowed_installs(guilds=True, users=False)
     async def announce(interaction: discord.Interaction, mode: app_commands.Choice[str] | None = None,
                        channel: discord.TextChannel | discord.VoiceChannel | discord.StageChannel | None = None
                        ) -> None:
@@ -1410,6 +1436,7 @@ def register_commands(bot: CompanionBot) -> None:
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.guild_only()
     @app_commands.describe(messages="How many recent messages to read in each channel (default 2000)")
+    @app_commands.allowed_installs(guilds=True, users=False)
     async def backfill(interaction: discord.Interaction,
                        messages: app_commands.Range[int, 100, 50000] = 2000) -> None:
         await interaction.response.send_message("Starting…", ephemeral=True)
